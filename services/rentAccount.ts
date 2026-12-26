@@ -89,7 +89,8 @@ export interface RentAccount {
   // an active one past its nominal term with no end_date (no defined end).
   readonly remaining: RemainingContractRent;
   // GLOSSARY.md "Next Due Date": the first period starting after the Business
-  // Date within the term; before start_date, the first period. None once ended.
+  // Date, within the term, that isn't fully paid. A partly paid period counts,
+  // at its full Rent In Force. None once ended or when all of them are paid.
   readonly nextDue: NextDue | null;
   // The rent of the period containing the Business Date: before start_date
   // the starting rent, after end_date the last period's.
@@ -226,7 +227,8 @@ export const rentAccount = (agreement: RentAgreement, rentPaid: RentPaid[], asOf
 
     get nextDue() {
       if (ended) return null;
-      return periodsBetween(addDays(asOf, 1), termEnd)[0] ?? null;
+      const upcoming = periodsBetween(addDays(asOf, 1), termEnd);
+      return upcoming.find((p) => settle(p.rent_in_force, paidOn(p.period_start)).status !== 'paid') ?? null;
     },
 
     get rentInForceToday() {
