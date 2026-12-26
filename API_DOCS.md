@@ -881,7 +881,7 @@ Record one lump sum that covers several rent periods. The API splits it into one
   "paid_on": "date (YYYY-MM-DD), must not be in the future",
   "payment_method_id": "integer (FK -> payment_method)",
   "covers_period_start": "date (YYYY-MM-DD) — the first rent period to cover; must fall exactly on the Agreement's period grid",
-  "remarks": "string (optional, max 255) — saved on every Payment created; null if blank"
+  "remarks": "string (optional, max 255) — saved unchanged on every Payment created; if blank, see Generated remark below"
 }
 ```
 There is no `payment_purpose_id`: every Payment created is Rent.
@@ -897,6 +897,19 @@ There is no `payment_purpose_id`: every Payment created is Rent.
 | Ended | the last one that has fallen due, never past `end_date` |
 
 **Response:** `{ status, message, data: [payment, ...] }`: the created Payments ordered by `covers_period_start`, each the same shape as the single-payment POST response. From then on they are ordinary, separate Payments: edit or delete each on its own.
+
+**Generated remark:** when `remarks` is blank and more than one Payment is created, each gets the same generated remark saying which periods were paid together. If only one is created, `remarks` stays `null`.
+
+| When | Example |
+|---|---|
+| Monthly Agreement, every period starting within 3 days of the first of a BS month | `Paid together for Bhadra 2083 and Asoj 2083` |
+| Three or more such months in a row | `Paid together for Bhadra 2083 to Kartik 2083` |
+| An already paid period was skipped in between | `Paid together for Bhadra 2083 to Kartik 2083, Poush 2083 and Magh 2083` |
+| Any other Agreement or start day: BS dates, first day to last | `Paid together for 1 Bhadra 2083 to 4 Falgun 2083` |
+| Any of those dates is past the seeded BS calendar: Gregorian dates | `Paid together for 2034-01-25 to 2034-04-24` |
+| It would be longer than 255 characters | `Paid together for 24 periods from Magh 2078 to Mangsir 2082` |
+
+It is text for people to read, and a snapshot: editing or deleting one of the Payments doesn't change the others' remarks. Don't parse it, and don't use it to rebuild the group; the wording may change.
 
 **Receipts:** upload the Payment Receipt to the **first** Payment in `data`, as a second request to [`POST .../payment/:paymentId/receipts`](#payment-receipts).
 
