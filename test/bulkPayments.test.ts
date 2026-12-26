@@ -160,6 +160,17 @@ describe('recording a lump sum', () => {
     assert.deepEqual(await saved(), { payments: 0, events: 0 });
   });
 
+  test('covers_period_start must be a plain YYYY-MM-DD string', async () => {
+    const start = month(0);
+    for (const value of [[start], start.replace(/-/g, '/'), `${start}-01`]) {
+      const res = await lumpSum({ amount: 10000, covers_period_start: value });
+      const what = `${JSON.stringify(value)}: ${JSON.stringify(res.body)}`;
+      assert.equal(res.status, 400, what);
+      assert.deepEqual(res.body.errors?.map((e: any) => e.field), ['covers_period_start'], what);
+    }
+    assert.deepEqual(await saved(), { payments: 0, events: 0 });
+  });
+
   test('repeating a request that fully paid its starting period is refused', async () => {
     const body = { amount: 15000, covers_period_start: month(0) };
     assert.equal((await lumpSum(body)).status, 200);

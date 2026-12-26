@@ -100,7 +100,7 @@ export const BulkPaymentSchema: Record<string, object> = {
   payment_method_id: PaymentSchema.payment_method_id,
   amount: { ...PaymentSchema.amount, gt: 0, maxDecimals: 2 },
   paid_on: PaymentSchema.paid_on,
-  covers_period_start: { type: 'date' },
+  covers_period_start: { type: 'date', isoOnly: true },
   remarks: PaymentSchema.remarks,
 };
 

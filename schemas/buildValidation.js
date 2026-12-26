@@ -86,6 +86,11 @@ function buildValidationRules(schema, aliases = {}) {
 
       case 'date':
         rule = rule.isDate().withMessage(`${field} must be a valid date`);
+        // isDate() also takes slashes, trailing parts and one-element arrays.
+        if (def.isoOnly)
+          rule = rule.bail()
+            .custom((v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v))
+            .withMessage(`${field} must be a date in YYYY-MM-DD format`);
         if (def.before === 'today')
           rule = rule.isBefore().withMessage(`${field} must be before today`);
         break;
