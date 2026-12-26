@@ -14,7 +14,7 @@ import { paidTogetherRemark } from './paidTogether';
 import { today, monthKeysBetween, monthOf, dateOnly } from '../utils/businessDate';
 import { assertDate, assertUuid } from '../utils/validators';
 import { currentFiscalYearRange, fiscalYearRange, fiscalYearsBetween, toBs, toBsMany } from '../utils/nepaliCalendar';
-import { Payment, DbClient, MulterFile, AgreementRow } from '../types';
+import { Payment, PaymentFields, DbClient, MulterFile, AgreementRow } from '../types';
 import { appError } from '../utils/appError';
 
 // Coupled to the seed order in data/payment_purpose.csv (id 1 = rent) — same
@@ -49,6 +49,22 @@ const recordPaymentEvent = (
     client
   );
 
+// Every new Payment is saved through here, so none can miss its
+// payment.recorded Activity Event (ADR-0008).
+const createRecorded = async (
+  ownerId: string,
+  agreement: AgreementRow,
+  fields: PaymentFields,
+  client: DbClient
+): Promise<Payment> => {
+  const payment = await paymentModel.create({ ...fields, agreement_id: agreement.agreement_id }, client);
+  await recordPaymentEvent(ownerId, 'payment.recorded', agreement, payment, client);
+  return payment;
+};
+
+const offGridError = (): Error =>
+  appError('covers_period_start must fall on a rent period boundary for this Agreement', 400);
+
 // ADR-0007: covers_period_start is required for rent and forbidden otherwise,
 // and for rent it must land on the Agreement's period grid.
 const validateCoversPeriod = (agreement: AgreementRow, f: Record<string, any>): void => {
@@ -65,7 +81,7 @@ const validateCoversPeriod = (agreement: AgreementRow, f: Record<string, any>): 
     throw appError('covers_period_start is required for a rent payment', 400);
   }
   if (!rentAccount(agreement, [], today()).isPeriodStart(f.covers_period_start)) {
-    throw appError('covers_period_start must fall on a rent period boundary for this Agreement', 400);
+    throw offGridError();
   }
 };
 
@@ -139,17 +155,13 @@ export const createPayment = async (
   if (Number(f.amount) <= 0) throw appError('Amount must be greater than zero', 400);
   validateCoversPeriod(agreement, f);
 
-  return withTransaction(async (client) => {
-    const payment = await paymentModel.create({ ...f, agreement_id: agreementId }, client);
-    await recordPaymentEvent(ownerId, 'payment.recorded', agreement, payment, client);
-    return payment;
-  });
+  return withTransaction((client) => createRecorded(ownerId, agreement, f, client));
 };
 
 const allocationError = (rejected: Extract<Allocation, { ok: false }>): Error => {
   switch (rejected.reason) {
     case 'off_grid':
-      return appError('covers_period_start must fall on a rent period boundary for this Agreement', 400);
+      return offGridError();
     case 'out_of_range':
       return appError('covers_period_start is after the last rent period that can be paid on this Agreement', 400);
     case 'already_paid':
@@ -189,19 +201,14 @@ export const createBulkPayment = async (
 
     const payments: Payment[] = [];
     for (const part of allocation.payments) {
-      const payment = await paymentModel.create(
-        {
-          ...shared,
-          agreement_id: agreementId,
-          payment_purpose_id: RENT_PURPOSE_ID,
-          amount: part.amount,
-          covers_period_start: part.period_start,
-          remarks,
-        },
-        client
-      );
-      await recordPaymentEvent(ownerId, 'payment.recorded', agreement, payment, client);
-      payments.push(payment);
+      const fields = {
+        ...shared,
+        payment_purpose_id: RENT_PURPOSE_ID,
+        amount: part.amount,
+        covers_period_start: part.period_start,
+        remarks,
+      };
+      payments.push(await createRecorded(ownerId, agreement, fields, client));
     }
     return payments;
   });

@@ -67,12 +67,16 @@ A record of money received by a Property Owner from a Tenant against a specific 
 
 Every Payment carries exactly one Payment Purpose. Money covering two purposes is two Payments, never one combined record — there are no line items within a Payment.
 
-A Payment records two distinct dates: when the money was received, and which rent period it settles. These routinely differ — rent is often paid late, sometimes early — and collapsing them into one date makes unpaid periods invisible. Only a rent Payment settles a period. An advance, security deposit, utility, or maintenance Payment settles none — an advance is a lump against the Agreement, reconciled against the advance amount the Agreement declares, and the system does not draw it down against future rent. One Payment settles one period: money covering two months is two Payments.
+A Payment records two distinct dates: when the money was received, and which rent period it settles. These routinely differ — rent is often paid late, sometimes early — and collapsing them into one date makes unpaid periods invisible. Only a rent Payment settles a period. An advance, security deposit, utility, or maintenance Payment settles none — an advance is held against the Agreement as a whole, reconciled against the advance amount the Agreement declares, and the system does not draw it down against future rent. One Payment settles one period: money covering two months is two Payments, even when it arrives as one Lump Sum.
 
-Paying next month's rent early is rent settling a future period — it is not an advance. Advance remains what the Agreement declares: an upfront lump, distinct from rent.
+Paying next month's rent early is rent settling a future period — it is not an advance. Advance remains what the Agreement declares: an upfront amount, distinct from rent.
 
 Only a Property Owner records Payments. A Payment is therefore a statement of fact by the owner, not a claim awaiting confirmation — it has no pending/verified lifecycle.
 _Avoid_: transaction, ledger entry, receipt (that is the Payment Receipt, a Document)
+
+**Lump Sum**:
+One amount of rent received that covers several rent periods. It is recorded as one rent Payment per period, saved together or not at all, and is not itself a record: afterwards they are ordinary, separate Payments. A Lump Sum is not an advance — it settles rent periods, overdue or future, while an advance settles none.
+_Avoid_: bulk payment, advance
 
 **Payment Purpose**:
 What a Payment was for: rent, security deposit, advance, utilities, maintenance, or other. Advance is a distinct purpose from rent, mirroring the Agreement terms where advance amount and rent are already separate. Purpose is what makes a Payment countable — totals such as rent paid to date are computed over a single purpose, never across all Payments.
