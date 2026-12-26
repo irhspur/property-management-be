@@ -243,3 +243,108 @@ test('periodEnd steps from start_date and caps at end_date', () => {
   assert.equal(quarterly.periodEnd('2025-01-15'), '2025-04-14');
   assert.equal(quarterly.periodEnd('2025-04-15'), '2025-05-01');
 });
+
+// --- allocating a lump sum ---
+
+const allocated = (a: ReturnType<typeof account>, from: string, amount: number) => {
+  const result = a.allocate(from, amount);
+  assert.ok(result.ok, `rejected: ${JSON.stringify(result)}`);
+  return result.payments.map((p) => [p.period_start, p.amount]);
+};
+
+test('allocate: one amount per period in order, the last one partial', () => {
+  const a = account('2024-06-20', { rent_amount: 25000, increment_percentage: null });
+  assert.deepEqual(allocated(a, '2024-06-14', 60000), [
+    ['2024-06-14', 25000],
+    ['2024-07-14', 25000],
+    ['2024-08-14', 10000],
+  ]);
+});
+
+test('allocate: tops up a partly paid period and skips paid ones, including overpaid', () => {
+  const paid = [
+    { period_start: '2024-06-14', amount: '20000.00' },
+    { period_start: '2024-07-14', amount: '33000.00' },
+    { period_start: '2024-08-14', amount: 40000 },
+  ];
+  assert.deepEqual(allocated(account(MONTH_15, {}, paid), '2024-06-14', 50000), [
+    ['2024-06-14', 13000],
+    ['2024-09-14', 33000],
+    ['2024-10-14', 4000],
+  ]);
+});
+
+test('allocate: overdue and future periods, each side of an increment', () => {
+  assert.deepEqual(allocated(account('2024-03-20'), '2024-02-14', 126000), [
+    ['2024-02-14', 30000],
+    ['2024-03-14', 30000],
+    ['2024-04-14', 33000],
+    ['2024-05-14', 33000],
+  ]);
+});
+
+test('allocate: quarterly periods', () => {
+  assert.deepEqual(allocated(account('2023-05-01', { payment_period_id: 2 }), '2023-04-14', 45000), [
+    ['2023-04-14', 30000],
+    ['2023-07-14', 15000],
+  ]);
+});
+
+test('allocate: month-end starts stay on the clamped grid', () => {
+  assert.deepEqual(allocated(account('2025-01-31', { start_date: '2025-01-31' }), '2025-02-28', 60000), [
+    ['2025-02-28', 30000],
+    ['2025-03-31', 30000],
+  ]);
+});
+
+test('allocate: works in whole paisa, adding up to exactly the amount', () => {
+  const a = account('2023-04-20', { rent_amount: '0.10', increment_percentage: null }, [
+    { period_start: '2023-05-14', amount: '0.07' },
+  ]);
+  assert.deepEqual(allocated(a, '2023-04-14', 0.29), [
+    ['2023-04-14', 0.1],
+    ['2023-05-14', 0.03],
+    ['2023-06-14', 0.1],
+    ['2023-07-14', 0.06],
+  ]);
+});
+
+// The most a period range can take shows where it ends.
+const most = (a: ReturnType<typeof account>, from: string) => {
+  const result = a.allocate(from, 1e9);
+  assert.ok(result.ok === false && result.reason === 'too_much', JSON.stringify(result));
+  return result.most;
+};
+
+test('allocate: an active Agreement within its term takes money to the end of it', () => {
+  // Last period of the 24-month term starts 2025-03-14.
+  assert.equal(most(account(MONTH_15), '2025-02-14'), 66000);
+  assert.deepEqual(account(MONTH_15).allocate('2025-04-14', 1), { ok: false, reason: 'out_of_range' });
+  assert.equal(most(account('2025-04-13'), '2025-02-14'), 66000); // the term's last day
+  assert.equal(most(account(MONTH_15, { end_date: '2024-09-14' }), '2024-08-14'), 66000);
+  assert.equal(most(account('2023-01-01'), '2023-04-14'), 12 * 30000 + 12 * 33000); // not started yet
+});
+
+test('allocate: an active Agreement past its declared duration takes money for due periods only', () => {
+  const a = account('2025-06-20', { increment_percentage: null });
+  assert.equal(most(a, '2025-05-14'), 60000);
+  assert.deepEqual(a.allocate('2025-07-14', 1), { ok: false, reason: 'out_of_range' });
+});
+
+test('allocate: an ended Agreement takes money for due periods only, never past end_date', () => {
+  const early = account(MONTH_15, { status: 'ended', end_date: '2024-12-31' });
+  assert.equal(most(early, '2024-05-14'), 66000);
+  assert.deepEqual(early.allocate('2024-07-14', 1), { ok: false, reason: 'out_of_range' });
+  assert.equal(most(account('2025-01-20', { status: 'ended', end_date: '2024-06-20' }), '2024-05-14'), 66000);
+});
+
+test('allocate: refuses a start off the grid or already paid, and an amount over the maximum', () => {
+  const paid = [{ period_start: '2024-06-14', amount: 33000 }];
+  const a = account(MONTH_15, { end_date: '2024-08-13' }, paid);
+  for (const from of ['2024-06-15', '2023-03-14', '2024-08-14']) {
+    assert.deepEqual(a.allocate(from, 1), { ok: false, reason: 'off_grid' });
+  }
+  assert.deepEqual(a.allocate('2024-06-14', 1), { ok: false, reason: 'already_paid' });
+  assert.deepEqual(a.allocate('2024-07-14', 33000.01), { ok: false, reason: 'too_much', most: 33000 });
+  assert.deepEqual(allocated(a, '2024-07-14', 33000), [['2024-07-14', 33000]]);
+});

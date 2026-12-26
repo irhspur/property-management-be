@@ -65,6 +65,16 @@ export interface RentStep {
   current: boolean;
 }
 
+// A lump sum split over rent periods, or why it can't be.
+//   off_grid      the starting date isn't a period start
+//   out_of_range  it is, but after the last period that can receive money
+//   already_paid  the starting period owes nothing
+//   too_much      more than the periods still owe; `most` is what they do owe
+export type Allocation =
+  | { ok: true; payments: { period_start: string; amount: number }[] }
+  | { ok: false; reason: 'off_grid' | 'out_of_range' | 'already_paid' }
+  | { ok: false; reason: 'too_much'; most: number };
+
 export interface RentAccount {
   // Periods in [from, to] that have fallen due by the Business Date (a period
   // falls due on its first day), never past end_date. Future rent is not a debt.
@@ -90,6 +100,13 @@ export interface RentAccount {
   // the step containing the Business Date (before the term the first, after
   // it the last).
   readonly schedule: RentStep[];
+  // Split `amount` (positive, whole paisa) over the periods from `from` on, in
+  // order: each gets no more than it still owes, paid ones are skipped, the
+  // last one funded may be partial, and the parts add up to exactly `amount`.
+  // Money can go up to the end of the term; for an ended Agreement, or an
+  // active one past its declared duration with no end_date, only to periods
+  // that have fallen due.
+  allocate(from: Date | string, amount: number): Allocation;
   // Is this a real period boundary — start_date + N periods — within the term?
   isPeriodStart(date: Date | string): boolean;
   // The last day (inclusive) of the period starting `periodStart`, which must
@@ -100,6 +117,8 @@ export interface RentAccount {
 // Coupled to the seed order in data/payment_period.csv (1 Monthly, 2
 // Quarterly, 3 Half-yearly, 4 Yearly); ADR-0011 locks these rows.
 const PAYMENT_PERIOD_MONTHS: Record<number, number> = { 1: 1, 2: 3, 3: 6, 4: 12 };
+
+const toPaisa = (rupees: number): number => Math.round(rupees * 100);
 
 const round2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -173,6 +192,15 @@ export const rentAccount = (agreement: RentAgreement, rentPaid: RentPaid[], asOf
     return due.length ? due[due.length - 1].rent_in_force : rentAt(start);
   };
 
+  const isPeriodStart = (date: Date | string): boolean => {
+    const d = dateOnly(date);
+    if (d < start || (end && d > end)) return false;
+    let i = 0;
+    let candidate = start;
+    while (candidate < d) candidate = addPeriods(start, ++i, months);
+    return candidate === d;
+  };
+
   return {
     duePeriods,
     arrears: (from, to) => sumOutstanding(duePeriods(from, to)),
@@ -224,14 +252,30 @@ export const rentAccount = (agreement: RentAgreement, rentPaid: RentPaid[], asOf
       return steps.map((s, i) => ({ ...s, current: i === current }));
     },
 
-    isPeriodStart(date) {
-      const d = dateOnly(date);
-      if (d < start || (end && d > end)) return false;
-      let i = 0;
-      let candidate = start;
-      while (candidate < d) candidate = addPeriods(start, ++i, months);
-      return candidate === d;
+    allocate(from, amount) {
+      if (!isPeriodStart(from)) return { ok: false, reason: 'off_grid' };
+      const onlyDue = ended || (!end && termEnd < asOf);
+      const owed = periodsBetween(dateOnly(from), onlyDue ? asOf : termEnd).map((p) => ({
+        period_start: p.period_start,
+        paisa: toPaisa(settle(p.rent_in_force, paidOn(p.period_start)).outstanding),
+      }));
+      if (!owed.length) return { ok: false, reason: 'out_of_range' };
+      if (!owed[0].paisa) return { ok: false, reason: 'already_paid' };
+
+      let left = toPaisa(amount);
+      const most = owed.reduce((sum, p) => sum + p.paisa, 0);
+      if (left > most) return { ok: false, reason: 'too_much', most: most / 100 };
+
+      const payments: { period_start: string; amount: number }[] = [];
+      for (const p of owed) {
+        const part = Math.min(left, p.paisa);
+        if (part > 0) payments.push({ period_start: p.period_start, amount: part / 100 });
+        left -= part;
+      }
+      return { ok: true, payments };
     },
+
+    isPeriodStart,
 
     periodEnd(periodStart) {
       const index = Math.floor(monthsElapsed(start, dateOnly(periodStart)) / months);
