@@ -94,6 +94,16 @@ export const PaymentSchema: Record<string, object> = {
   remarks: { type: 'string', maxLen: 255, optional: true },
 };
 
+// A lump sum covering several rent periods. Always rent, so there is no
+// payment_purpose_id; covers_period_start is the first period it covers.
+export const BulkPaymentSchema: Record<string, object> = {
+  payment_method_id: PaymentSchema.payment_method_id,
+  amount: { ...PaymentSchema.amount, gt: 0, maxDecimals: 2 },
+  paid_on: PaymentSchema.paid_on,
+  covers_period_start: { type: 'date' },
+  remarks: PaymentSchema.remarks,
+};
+
 export function pickFields(
   body: Record<string, any>,
   schema: Record<string, object>,

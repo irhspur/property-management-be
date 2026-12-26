@@ -8,8 +8,8 @@ import * as fileStore from './fileStore';
 import * as userDetailsModel from '../models/userDetails';
 import { ActivityEventType } from '../models/activityEvent';
 import { withTransaction } from '../utils/transaction';
-import { pickFields, PaymentSchema } from '../schemas/index';
-import { rentAccount, RentAccount } from './rentAccount';
+import { pickFields, PaymentSchema, BulkPaymentSchema } from '../schemas/index';
+import { rentAccount, RentAccount, Allocation } from './rentAccount';
 import { today, monthKeysBetween, monthOf, dateOnly } from '../utils/businessDate';
 import { assertDate, assertUuid } from '../utils/validators';
 import { currentFiscalYearRange, fiscalYearRange, fiscalYearsBetween, toBs, toBsMany } from '../utils/nepaliCalendar';
@@ -142,6 +142,61 @@ export const createPayment = async (
     const payment = await paymentModel.create({ ...f, agreement_id: agreementId }, client);
     await recordPaymentEvent(ownerId, 'payment.recorded', agreement, payment, client);
     return payment;
+  });
+};
+
+const allocationError = (rejected: Extract<Allocation, { ok: false }>): Error => {
+  switch (rejected.reason) {
+    case 'off_grid':
+      return appError('covers_period_start must fall on a rent period boundary for this Agreement', 400);
+    case 'out_of_range':
+      return appError('covers_period_start is after the last rent period that can be paid on this Agreement', 400);
+    case 'already_paid':
+      return appError('The rent period starting on covers_period_start is already fully paid', 400);
+    case 'too_much':
+      return appError(
+        `Amount is more than the rent left to pay from this period. The most that can be recorded is ${rejected.most.toFixed(2)}`,
+        400
+      );
+  }
+};
+
+// One lump sum, saved as one rent Payment per period (ADR-0007), all or none.
+// The Agreement is locked before its Payments are read, so two lump sums sent
+// at once can't both be allocated to the same periods.
+export const createBulkPayment = async (
+  ownerId: string,
+  tenantId: string,
+  agreementId: string,
+  body: Record<string, any>
+): Promise<Payment[]> => {
+  await ownership.agreement(ownerId, agreementId, { tenant: tenantId });
+  const { amount, covers_period_start, ...shared } = pickFields(body, BulkPaymentSchema);
+
+  return withTransaction(async (client) => {
+    const agreement = await agreementModel.lockById(agreementId, client);
+    if (!agreement) throw appError('Agreement not found', 404);
+
+    const paid = await paymentModel.findRentPaidByPeriod([agreementId], client);
+    const allocation = rentAccount(agreement, paid, today()).allocate(covers_period_start, Number(amount));
+    if (allocation.ok === false) throw allocationError(allocation);
+
+    const payments: Payment[] = [];
+    for (const part of allocation.payments) {
+      const payment = await paymentModel.create(
+        {
+          ...shared,
+          agreement_id: agreementId,
+          payment_purpose_id: RENT_PURPOSE_ID,
+          amount: part.amount,
+          covers_period_start: part.period_start,
+        },
+        client
+      );
+      await recordPaymentEvent(ownerId, 'payment.recorded', agreement, payment, client);
+      payments.push(payment);
+    }
+    return payments;
   });
 };
 
@@ -471,7 +526,7 @@ export const buildStatement = async (
 
   const { from, to } = await fiscalYearRange(fy);
 
-  // Newest paid_on first (created_at breaking ties), the Ledger's order —
+  // Newest paid_on first (created_at, then payment_reference, breaking ties), the Ledger's order —
   // findByAgreement returns them that way and filter keeps it.
   const allPayments = await paymentModel.findByAgreement(agreement.agreement_id);
   const rentPayments = allPayments.filter(

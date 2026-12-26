@@ -1,3 +1,4 @@
+import { PoolClient } from 'pg';
 import pool from '../config/database';
 import { Agreement, AgreementFields, AgreementRow, DbClient } from '../types';
 import { sqlBusinessDate } from '../utils/businessDate';
@@ -71,6 +72,14 @@ LEFT JOIN user_details upd ON a.updated_by = upd.user_id`;
 
 export const findById = async (id: string): Promise<AgreementRow | null> => {
   const { rows } = await pool.query(`${FULL_SELECT} WHERE a.agreement_id = $1`, [id]);
+  return rows[0] || null;
+};
+
+// Locks the Agreement until the transaction ends, then reads it: the read is a
+// second statement so it sees what a transaction we waited for committed.
+export const lockById = async (id: string, client: PoolClient): Promise<AgreementRow | null> => {
+  await client.query('SELECT 1 FROM agreements WHERE agreement_id = $1 FOR UPDATE', [id]);
+  const { rows } = await client.query(`${FULL_SELECT} WHERE a.agreement_id = $1`, [id]);
   return rows[0] || null;
 };
 

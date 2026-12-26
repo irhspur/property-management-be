@@ -1,12 +1,13 @@
 const express = require("express");
 const router = express.Router();
 const authorize = require("../middleware/authorization");
-const { paymentValidationRules } = require("../middleware/validations");
+const { paymentValidationRules, bulkPaymentValidationRules } = require("../middleware/validations");
 const validate = require("../middleware/validate");
 const { receiptsUpload } = require("../config/multer");
 
 const {
   createPayment,
+  createBulkPayment,
   updatePayment,
   deletePayment,
   getPayment,
@@ -37,6 +38,15 @@ router.post(
   paymentValidationRules,
   validate,
   createPayment
+);
+
+// One lump sum, saved as one rent Payment per period
+router.post(
+  "/tenant/:tenantId/agreement/:agreementId/payments/bulk",
+  authorize(["admin", "property_owner"]),
+  bulkPaymentValidationRules,
+  validate,
+  createBulkPayment
 );
 
 router.get(

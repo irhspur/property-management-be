@@ -95,6 +95,12 @@ function buildValidationRules(schema, aliases = {}) {
         if (def.maxLen)
           rule = rule.isLength({ max: def.maxLen })
             .withMessage(`${field} must be at most ${def.maxLen} digits`);
+        if (def.gt !== undefined)
+          rule = rule.custom((v) => Number(v) > def.gt)
+            .withMessage(`${field} must be greater than ${def.gt}`);
+        if (def.maxDecimals !== undefined)
+          rule = rule.custom((v) => (String(v).split('.')[1] ?? '').length <= def.maxDecimals)
+            .withMessage(`${field} must have at most ${def.maxDecimals} decimal places`);
         break;
 
       case 'boolean':
