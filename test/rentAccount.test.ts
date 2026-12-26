@@ -48,6 +48,29 @@ test('nextDue: none when ended, in the last period, past the term, or past end_d
   assert.equal(account('2024-09-20', { end_date: '2024-09-30' }).nextDue, null);
 });
 
+test('nextDue skips periods paid ahead, to the first one not fully paid', () => {
+  const paid = [
+    { period_start: '2024-07-14', amount: 33000 },
+    { period_start: '2024-08-14', amount: '20000.00' },
+    { period_start: '2024-08-14', amount: '13000.00' },
+    { period_start: '2024-10-14', amount: 33000 }, // a later one, past a gap
+  ];
+  assert.deepEqual(account(MONTH_15, {}, paid).nextDue, { period_start: '2024-09-14', rent_in_force: 33000 });
+});
+
+test('nextDue: a partly paid period still counts, at its full Rent In Force', () => {
+  const paid = [
+    { period_start: '2024-07-14', amount: 33000 },
+    { period_start: '2024-08-14', amount: 32999.99 },
+  ];
+  assert.deepEqual(account(MONTH_15, {}, paid).nextDue, { period_start: '2024-08-14', rent_in_force: 33000 });
+});
+
+test('nextDue: none when every remaining period in the term is paid, whatever is overdue', () => {
+  const paid = ['2025-02-14', '2025-03-14'].map((period_start) => ({ period_start, amount: 33000 }));
+  assert.equal(account('2025-01-20', {}, paid).nextDue, null);
+});
+
 test('rows straight from pg: Date dates and string numbers', () => {
   const a = rentAccount(agreement({ start_date: new Date(2023, 3, 14), agreement_duration_in_years: '2.00' }), [], MONTH_15);
   assert.deepEqual(a.nextDue, { period_start: '2024-07-14', rent_in_force: 33000 });

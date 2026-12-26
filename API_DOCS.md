@@ -1125,9 +1125,9 @@ The single-agreement payload of [`GET /property-owner/tenant/:tenantId/agreement
 "next_due_rent": 49500
 ```
 
-- The first rent period that starts **after** today (Kathmandu) and within the term. A period falls due on its first day, so on a period's first day the next one is shown.
-- Before `start_date`: the first period. Ended, or no period left in the term (the term ends at `end_date`, or without one at `start_date + agreement_duration_in_years`): all three `null`.
-- `next_due_rent` is a number: that period's Rent In Force, as the Statement prices it. It isn't reduced by rent paid ahead.
+- The first rent period that starts **after** today (Kathmandu), within the term, that isn't fully paid. Periods paid ahead are skipped; a partly paid one still counts. Only rent Payments settle a period: an advance, for example, has no effect. A period falls due on its first day, so on a period's first day a later one is shown. Overdue periods are never shown here; they are Arrears.
+- Before `start_date`: the first period not fully paid. Ended, or no period left in the term that isn't fully paid (the term ends at `end_date`, or without one at `start_date + agreement_duration_in_years`): all three `null`.
+- `next_due_rent` is a number: that period's Rent In Force, as the Statement prices it. It is the full rent even when the period is partly paid.
 - `next_due_date_bs` is `null` past the seeded calendar.
 
 **Fails if:** the agreement isn't the caller's, doesn't exist, or the ID isn't a UUID (`404`).

@@ -87,7 +87,7 @@ Rent for periods that have already elapsed and remain unsettled by any Payment. 
 _Avoid_: outstanding balance, dues, overdue amount, remaining contract
 
 **Next Due Date**:
-The first day of the next rent period that hasn't yet fallen due: the first period starting after today (Kathmandu), within the Agreement's term. A rent period falls due on its first day, so the period starting today is already due. Before the Agreement starts, it is the first period; an ended Agreement, or one with no period left in its term, has none. Its rent is that period's Rent In Force.
+The first day of the next rent period still to be paid: the first period starting after today (Kathmandu), within the Agreement's term, that isn't fully paid. Periods paid ahead are skipped; a partly paid one still counts. A rent period falls due on its first day, so the period starting today is already due. Before the Agreement starts, it is the first period not fully paid; an ended Agreement, or one with no unpaid or partly paid period left in its term, has none. Its rent is that period's full Rent In Force, not reduced by a partial payment.
 _Avoid_: due date (unqualified), next payment date
 
 **Portfolio Arrears**:
