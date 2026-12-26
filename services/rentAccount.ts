@@ -108,6 +108,8 @@ export interface RentAccount {
   // active one past its declared duration with no end_date, only to periods
   // that have fallen due.
   allocate(from: Date | string, amount: number): Allocation;
+  // Months each rent period covers: 1, 3, 6 or 12.
+  readonly monthsPerPeriod: number;
   // Is this a real period boundary — start_date + N periods — within the term?
   isPeriodStart(date: Date | string): boolean;
   // The last day (inclusive) of the period starting `periodStart`, which must
@@ -276,6 +278,8 @@ export const rentAccount = (agreement: RentAgreement, rentPaid: RentPaid[], asOf
       }
       return { ok: true, payments };
     },
+
+    monthsPerPeriod: months,
 
     isPeriodStart,
 

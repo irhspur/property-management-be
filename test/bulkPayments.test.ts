@@ -129,7 +129,7 @@ describe('recording a lump sum', () => {
     assert.equal(events.length, 2);
   });
 
-  test('a blank remark is saved as null', async () => {
+  test('a blank remark stays null when only one Payment is created', async () => {
     const { body } = await lumpSum({ amount: 5000, covers_period_start: month(0), remarks: '  ' });
     assert.deepEqual(body.data.map((p: any) => p.remarks), [null]);
   });
@@ -198,5 +198,86 @@ describe('recording a lump sum', () => {
       paged.push(dateOnly(new Date(data[0].covers_period_start)));
     }
     assert.deepEqual(paged, [month(2), month(1), month(0), month(-1)]);
+  });
+});
+
+// Dates below are fixed, and the end_date far enough out for every period to
+// take money. The expected BS dates are read off data/bs_month.csv.
+describe('the generated remark', () => {
+  const record = async (
+    opts: Partial<fixtures.AgreementOptions>, periods: number, { paid = [], ...body }: { paid?: string[]; remarks?: string } = {}
+  ): Promise<string | null> => {
+    // A Tenant has one active Agreement at a time, so each gets its own.
+    const tenant = await fixtures.tenant({ linkedTo: app.ids.owner });
+    const id = await agreementFor({ tenant, status: 'active', end: '2027-12-31', ...opts });
+    for (const covers of paid) await fixtures.payment(id, { covers });
+    const res = await app.call('POST', `/property-owner/tenant/${tenant}/agreement/${id}/payments/bulk`, {
+      as: 'owner',
+      body: { amount: periods * 10000, paid_on: month(-1), payment_method_id: 1, covers_period_start: opts.start, ...body },
+    });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.length, periods);
+    const remarks = new Set<string | null>(res.body.data.map((p: any) => p.remarks));
+    assert.equal(remarks.size, 1, 'every Payment has the same remark');
+    return [...remarks][0];
+  };
+
+  test('names the two months paid together', async () => {
+    const expected = 'Paid together for Bhadra 2083 and Asoj 2083';
+    assert.equal(await record({ start: '2026-08-17' }, 2), expected);
+    assert.equal(await record({ start: '2026-08-17' }, 2, { remarks: '  ' }), expected);
+  });
+
+  test('a month is named from 3 days before its first day to 3 days after', async () => {
+    // Chaitra 2082 starts 2026-03-15 and Baishak 2083 on 2026-04-14.
+    assert.equal(await record({ start: '2026-03-12' }, 2), 'Paid together for Chaitra 2082 and Baishak 2083');
+    // Shrawan 2083 starts 2026-07-17 and Bhadra on 2026-08-17.
+    assert.equal(await record({ start: '2026-07-20' }, 2), 'Paid together for Shrawan 2083 and Bhadra 2083');
+  });
+
+  test('dates replace every name when one period starts further out', async () => {
+    // 4 days before Chaitra; the second period, 3 days before Baishak, has a name.
+    assert.equal(await record({ start: '2026-03-11' }, 2), 'Paid together for 27 Falgun 2082 to 27 Baishak 2083');
+    assert.equal(await record({ start: '2026-07-21' }, 2), 'Paid together for 5 Shrawan 2083 to 4 Asoj 2083');
+  });
+
+  test('shortens three or more months in a row, and lists runs split by a paid period separately', async () => {
+    assert.equal(await record({ start: '2026-08-17' }, 3), 'Paid together for Bhadra 2083 to Kartik 2083');
+    assert.equal(
+      await record({ start: '2026-08-17' }, 5, { paid: ['2026-11-17'] }),
+      'Paid together for Bhadra 2083 to Kartik 2083, Poush 2083 and Magh 2083'
+    );
+  });
+
+  test('a quarterly Agreement gets one date range per run, never past end_date', async () => {
+    const start = '2026-08-17';
+    assert.equal(await record({ start, periodId: 2 }, 2), 'Paid together for 1 Bhadra 2083 to 4 Falgun 2083');
+    assert.equal(
+      await record({ start, periodId: 2, end: '2027-05-10' }, 2, { paid: ['2026-11-17'] }),
+      'Paid together for 1 Bhadra 2083 to 30 Kartik 2083 and 5 Falgun 2083 to 27 Baishak 2084'
+    );
+  });
+
+  test('Gregorian dates throughout when one is past the seeded calendar', async () => {
+    // It ends on 2034-04-13; only the last period's end is beyond it.
+    assert.equal(
+      await record({ start: '2034-01-25', end: '2035-12-31' }, 2, { paid: ['2034-02-25'] }),
+      'Paid together for 2034-01-25 to 2034-02-24 and 2034-03-25 to 2034-04-24'
+    );
+  });
+
+  test('too long for the column: the first and last period and how many', async () => {
+    // Every second month of four years already paid, so no two are in a row.
+    const alternate = Array.from({ length: 48 }, (_, i) => i).filter((i) => i % 2);
+    const day = (d: string) => (i: number) =>
+      `${2022 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}-${d}`;
+    assert.equal(
+      await record({ start: '2022-01-15', end: '2026-01-14' }, 24, { paid: alternate.map(day('15')) }),
+      'Paid together for 24 periods from Magh 2078 to Mangsir 2082'
+    );
+    assert.equal(
+      await record({ start: '2022-01-25', end: '2026-01-24' }, 24, { paid: alternate.map(day('25')) }),
+      'Paid together for 24 periods from 11 Magh 2078 to 9 Poush 2082'
+    );
   });
 });

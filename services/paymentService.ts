@@ -10,6 +10,7 @@ import { ActivityEventType } from '../models/activityEvent';
 import { withTransaction } from '../utils/transaction';
 import { pickFields, PaymentSchema, BulkPaymentSchema } from '../schemas/index';
 import { rentAccount, RentAccount, Allocation } from './rentAccount';
+import { paidTogetherRemark } from './paidTogether';
 import { today, monthKeysBetween, monthOf, dateOnly } from '../utils/businessDate';
 import { assertDate, assertUuid } from '../utils/validators';
 import { currentFiscalYearRange, fiscalYearRange, fiscalYearsBetween, toBs, toBsMany } from '../utils/nepaliCalendar';
@@ -178,8 +179,13 @@ export const createBulkPayment = async (
     if (!agreement) throw appError('Agreement not found', 404);
 
     const paid = await paymentModel.findRentPaidByPeriod([agreementId], client);
-    const allocation = rentAccount(agreement, paid, today()).allocate(covers_period_start, Number(amount));
+    const account = rentAccount(agreement, paid, today());
+    const allocation = account.allocate(covers_period_start, Number(amount));
     if (allocation.ok === false) throw allocationError(allocation);
+
+    const periodStarts = allocation.payments.map((part) => part.period_start);
+    const remarks =
+      shared.remarks ?? (periodStarts.length > 1 ? await paidTogetherRemark(periodStarts, account, client) : null);
 
     const payments: Payment[] = [];
     for (const part of allocation.payments) {
@@ -190,6 +196,7 @@ export const createBulkPayment = async (
           payment_purpose_id: RENT_PURPOSE_ID,
           amount: part.amount,
           covers_period_start: part.period_start,
+          remarks,
         },
         client
       );
