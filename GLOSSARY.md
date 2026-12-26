@@ -75,8 +75,8 @@ Only a Property Owner records Payments. A Payment is therefore a statement of fa
 _Avoid_: transaction, ledger entry, receipt (that is the Payment Receipt, a Document)
 
 **Lump Sum**:
-One amount of rent received that covers several rent periods. It is recorded as one rent Payment per period, saved together or not at all, and is not itself a record: afterwards they are ordinary, separate Payments. A Lump Sum is not an advance — it settles rent periods, overdue or future, while an advance settles none.
-_Avoid_: bulk payment, advance
+One amount of rent received that covers several rent periods. It is recorded as one rent Payment per period, saved together or not at all, and is not itself a record: afterwards they are ordinary, separate Payments. A Lump Sum is not an advance — it settles rent periods, overdue or future, while an advance settles none. In code and the API, the endpoint that records one is called a bulk payment.
+_Avoid_: advance
 
 **Payment Purpose**:
 What a Payment was for: rent, security deposit, advance, utilities, maintenance, or other. Advance is a distinct purpose from rent, mirroring the Agreement terms where advance amount and rent are already separate. Purpose is what makes a Payment countable — totals such as rent paid to date are computed over a single purpose, never across all Payments.
