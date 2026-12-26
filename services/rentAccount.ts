@@ -151,6 +151,8 @@ export const rentAccount = (agreement: RentAgreement, rentPaid: RentPaid[], asOf
   // end_date, or, without one, the day before start_date + the declared duration.
   const termEnd =
     end ?? addDays(addPeriods(start, 1, Math.round(Number(agreement.agreement_duration_in_years) * 12)), -1);
+  // Past the declared duration with no end_date: the term has no defined end.
+  const pastDeclaredTerm = !end && termEnd < asOf;
 
   const paidByPeriod = new Map<string, number>();
   for (const p of rentPaid) {
@@ -181,11 +183,14 @@ export const rentAccount = (agreement: RentAgreement, rentPaid: RentPaid[], asOf
     return periods;
   };
 
+  // A period set against the rent paid on it, whether or not it has fallen due.
+  const settled = (p: NextDue): DuePeriod => {
+    const paid = paidOn(p.period_start);
+    return { ...p, paid, ...settle(p.rent_in_force, paid) };
+  };
+
   const duePeriods = (from: string, to: string): DuePeriod[] =>
-    periodsBetween(from, to < asOf ? to : asOf).map((p) => {
-      const paid = paidOn(p.period_start);
-      return { ...p, paid, ...settle(p.rent_in_force, paid) };
-    });
+    periodsBetween(from, to < asOf ? to : asOf).map(settled);
 
   const sumOutstanding = (periods: { outstanding: number }[]): number =>
     round2(periods.reduce((sum, p) => sum + p.outstanding, 0));
@@ -220,9 +225,9 @@ export const rentAccount = (agreement: RentAgreement, rentPaid: RentPaid[], asOf
 
     get remaining() {
       if (ended) return { remaining_contract_rent: 0, remaining_periods: 0 };
-      if (!end && termEnd < asOf) return { remaining_contract_rent: null, remaining_periods: null };
+      if (pastDeclaredTerm) return { remaining_contract_rent: null, remaining_periods: null };
       const left = periodsBetween(addDays(asOf, 1), termEnd)
-        .map((p) => settle(p.rent_in_force, paidOn(p.period_start)))
+        .map(settled)
         .filter((p) => p.outstanding > 0);
       return { remaining_contract_rent: sumOutstanding(left), remaining_periods: left.length };
     },
@@ -230,7 +235,7 @@ export const rentAccount = (agreement: RentAgreement, rentPaid: RentPaid[], asOf
     get nextDue() {
       if (ended) return null;
       const upcoming = periodsBetween(addDays(asOf, 1), termEnd);
-      return upcoming.find((p) => settle(p.rent_in_force, paidOn(p.period_start)).status !== 'paid') ?? null;
+      return upcoming.find((p) => settled(p).status !== 'paid') ?? null;
     },
 
     get rentInForceToday() {
@@ -258,10 +263,10 @@ export const rentAccount = (agreement: RentAgreement, rentPaid: RentPaid[], asOf
 
     allocate(from, amount) {
       if (!isPeriodStart(from)) return { ok: false, reason: 'off_grid' };
-      const onlyDue = ended || (!end && termEnd < asOf);
+      const onlyDue = ended || pastDeclaredTerm;
       const owed = periodsBetween(dateOnly(from), onlyDue ? asOf : termEnd).map((p) => ({
         period_start: p.period_start,
-        paisa: toPaisa(settle(p.rent_in_force, paidOn(p.period_start)).outstanding),
+        paisa: toPaisa(settled(p).outstanding),
       }));
       if (!owed.length) return { ok: false, reason: 'out_of_range' };
       if (!owed[0].paisa) return { ok: false, reason: 'already_paid' };
