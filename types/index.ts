@@ -224,7 +224,7 @@ export interface PaymentFields {
   payment_method_id?: number;
   amount?: number;
   paid_on?: Date;
-  covers_period_start?: Date | null;
+  covers_period_start?: Date | string | null;
   remarks?: string;
 }
 

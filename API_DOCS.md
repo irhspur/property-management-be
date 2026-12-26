@@ -871,6 +871,42 @@ Record a Payment against this Agreement.
 
 ---
 
+### POST /property-owner/tenant/:tenantId/agreement/:agreementId/payments/bulk
+Record one lump sum that covers several rent periods. The API splits it into one rent Payment per period and saves them all together or not at all.
+
+**Body:**
+```json
+{
+  "amount": "number, > 0, at most 2 decimal places (max 15 digits) — the whole sum received",
+  "paid_on": "date (YYYY-MM-DD), must not be in the future",
+  "payment_method_id": "integer (FK -> payment_method)",
+  "covers_period_start": "date (YYYY-MM-DD) — the first rent period to cover; must fall exactly on the Agreement's period grid",
+  "remarks": "string (optional, max 255) — saved on every Payment created; null if blank"
+}
+```
+There is no `payment_purpose_id`: every Payment created is Rent.
+
+**How the money is split:** starting at `covers_period_start`, each period gets the smaller of the money left and what it still owes at its Rent In Force. A partly paid period is topped up, later periods already paid are skipped, and the last period funded may be left partly paid. The Payments add up to exactly `amount`. For example, 60,000 at 25,000 a month gives 25,000, 25,000 and 10,000. One request can cover overdue and future periods together.
+
+**The last period that can receive money:**
+
+| Agreement | Last period |
+|---|---|
+| Active, within its term | the last one starting within the term (`end_date`, or `start_date` plus the declared duration) |
+| Active, no `end_date`, past its declared duration | the last one that has fallen due |
+| Ended | the last one that has fallen due, never past `end_date` |
+
+**Response:** `{ status, message, data: [payment, ...] }`: the created Payments ordered by `covers_period_start`, each the same shape as the single-payment POST response. From then on they are ordinary, separate Payments: edit or delete each on its own.
+
+**Receipts:** upload the Payment Receipt to the **first** Payment in `data`, as a second request to [`POST .../payment/:paymentId/receipts`](#payment-receipts).
+
+**Fails if** (nothing is saved): the agreement isn't found or doesn't belong to this owner/tenant (`404`); a field is missing or invalid, including an `amount` of zero or less or with more than 2 decimal places (`400`, the validation envelope); or, as `400` with a `message`:
+- `covers_period_start` isn't a period boundary for this Agreement, or is after the last period that can receive money
+- the period starting on `covers_period_start` is already fully paid. This also stops a double-click or retry from paying the following periods, **except** when the first request left its starting period only partly paid, so still disable the button while submitting
+- `amount` is more than the periods from `covers_period_start` on still owe; the message states the most that can be recorded
+
+---
+
 ### PUT /property-owner/tenant/:tenantId/agreement/:agreementId/payment/:paymentId
 Update a Payment. Same body and validation as POST — this is a full replace, not a partial patch; send every field. `agreement_id` cannot be changed (it's not in the body).
 
@@ -1007,7 +1043,7 @@ offset        integer, optional, default 0 — ignored if all=true
 all           "true", optional — return every matching row (hard-capped at 5000), no pagination envelope
 ```
 
-**Order:** always `paid_on` descending, ties broken by `created_at` descending, so `?limit=5` is "the 5 most recently received payments". This is guaranteed; there is no `sort` parameter.
+**Order:** always `paid_on` descending, ties broken by `created_at` and then `payment_reference`, both descending, so `?limit=5` is "the 5 most recently received payments". This is guaranteed; there is no `sort` parameter.
 
 **Response (paginated, default):** `{ status: "AK", data: [payment...], total, limit, offset }` — `total` is the full matching count, not just this page's length.
 

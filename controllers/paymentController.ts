@@ -21,6 +21,21 @@ export const createPayment = async (req: Request, res: Response): Promise<void> 
   }
 };
 
+export const createBulkPayment = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const payments = await paymentService.createBulkPayment(
+      req.user!.id,
+      req.params.tenantId as string,
+      req.params.agreementId as string,
+      req.body
+    );
+    res.json({ status: 'AK', message: 'Payments recorded successfully', data: payments });
+  } catch (error) {
+    console.error((error as Error).message);
+    respond(res, error);
+  }
+};
+
 export const updatePayment = async (req: Request, res: Response): Promise<void> => {
   try {
     const payment = await paymentService.updatePayment(
