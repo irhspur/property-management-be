@@ -100,6 +100,46 @@ describe('tenant portal: agreements', () => {
     }
   });
 
+  test('the Next Due Date skips periods paid ahead; a partly paid one counts at its full rent', async () => {
+    await endActive();
+    // Starts on the 1st of a month at least a month away, so no period has fallen due.
+    const [y, m] = today().split('-').map(Number);
+    const first = (n: number) => new Date(Date.UTC(y, m + 1 + n, 1)).toISOString().slice(0, 10);
+    const { agreement_id } = await fixtures.agreement({
+      property: await fixtures.property(app.ids.owner), tenant: app.ids.tenant, start: first(0), rent: 25000,
+    });
+    const nextDue = async () => {
+      const { status, body } = await app.call('GET', `/tenant/agreement/${agreement_id}`, { as: 'tenant' });
+      assert.equal(status, 200);
+      return [body.data.next_due_date, body.data.next_due_rent];
+    };
+    // An advance (purpose 2) isn't rent, even with a period on it.
+    await fixtures.payment(agreement_id, { purpose: 2, amount: 25000, covers: null });
+    await fixtures.payment(agreement_id, { purpose: 2, amount: 25000, covers: first(0) });
+    assert.deepEqual(await nextDue(), [first(0), 25000]);
+
+    await fixtures.payment(agreement_id, { amount: 25000, covers: first(0) });
+    await fixtures.payment(agreement_id, { amount: 10000, covers: first(1) });
+    assert.deepEqual(await nextDue(), [first(1), 25000]);
+
+    await fixtures.payment(agreement_id, { amount: 15000, covers: first(1) });
+    assert.deepEqual(await nextDue(), [first(2), 25000]);
+  });
+
+  test('no Next Due Date when every remaining period is paid', async () => {
+    await endActive();
+    const start = addDays(today(), 40);
+    const { agreement_id } = await fixtures.agreement({
+      property: await fixtures.property(app.ids.owner), tenant: app.ids.tenant, start, end: addDays(start, 10), rent: 25000,
+    });
+    await fixtures.payment(agreement_id, { amount: 25000, covers: start });
+    const { status, body } = await app.call('GET', `/tenant/agreement/${agreement_id}`, { as: 'tenant' });
+    assert.equal(status, 200);
+    assert.equal(body.data.next_due_date, null);
+    assert.equal(body.data.next_due_date_bs, null);
+    assert.equal(body.data.next_due_rent, null);
+  });
+
   test("another Tenant's Agreement, or a malformed id, is 404", async () => {
     for (const id of [ids.others, 'not-a-uuid']) {
       const res = await app.call('GET', `/tenant/agreement/${id}`, { as: 'tenant' });

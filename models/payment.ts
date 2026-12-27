@@ -5,6 +5,10 @@ import { Payment, PaymentFields, DbClient } from '../types';
 // request per row. Served by files_payment_idx.
 const RECEIPT_COUNT = `(SELECT COUNT(*)::int FROM files f WHERE f.payment_id = p.payment_id) AS receipt_count`;
 
+// Payments saved together (a lump sum) share paid_on and created_at, so the
+// reference settles their order: without it, pages could repeat or miss rows.
+const NEWEST_FIRST = 'p.paid_on DESC, p.created_at DESC, p.payment_reference DESC';
+
 const FULL_SELECT = `SELECT
   p.payment_id, p.payment_reference, p.agreement_id,
   p.payment_purpose_id, pp.payment_purpose,
@@ -26,7 +30,7 @@ export const findById = async (
 
 export const findByAgreement = async (agreementId: string): Promise<Record<string, any>[]> => {
   const { rows } = await pool.query(
-    `${FULL_SELECT} WHERE p.agreement_id = $1 ORDER BY p.paid_on DESC, p.created_at DESC`,
+    `${FULL_SELECT} WHERE p.agreement_id = $1 ORDER BY ${NEWEST_FIRST}`,
     [agreementId]
   );
   return rows;
@@ -147,7 +151,7 @@ export const findLedgerPage = async (
   );
   const { rows } = await pool.query(
     `${LEDGER_SELECT} ${clause}
-     ORDER BY p.paid_on DESC, p.created_at DESC
+     ORDER BY ${NEWEST_FIRST}
      LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
     [...params, limit, offset]
   );
@@ -164,7 +168,7 @@ export const findLedgerAll = async (
 ): Promise<Record<string, any>[]> => {
   const { clause, params } = buildLedgerFilter(ownerId, f);
   const { rows } = await pool.query(
-    `${LEDGER_SELECT} ${clause} ORDER BY p.paid_on DESC, p.created_at DESC LIMIT $${params.length + 1}`,
+    `${LEDGER_SELECT} ${clause} ORDER BY ${NEWEST_FIRST} LIMIT $${params.length + 1}`,
     [...params, cap]
   );
   return rows;
@@ -239,10 +243,11 @@ export const findPurposeBreakdown = async (
 // Rent paid per (agreement, period) across many Agreements in one round trip —
 // the batch counterpart of the Statement's per-Agreement findByAgreement.
 export const findRentPaidByPeriod = async (
-  agreementIds: string[]
+  agreementIds: string[],
+  client: DbClient = pool
 ): Promise<{ agreement_id: string; period_start: string; amount: number }[]> => {
   if (agreementIds.length === 0) return [];
-  const { rows } = await pool.query<{ agreement_id: string; period_start: string; amount: string }>(
+  const { rows } = await client.query<{ agreement_id: string; period_start: string; amount: string }>(
     `SELECT agreement_id, covers_period_start::text AS period_start, SUM(amount)::numeric AS amount
      FROM payments
      WHERE agreement_id = ANY($1::uuid[])

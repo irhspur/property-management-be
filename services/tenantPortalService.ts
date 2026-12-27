@@ -4,6 +4,7 @@
 import * as agreementModel from '../models/agreement';
 import * as agreementService from './agreementService';
 import * as paymentService from './paymentService';
+import * as paymentModel from '../models/payment';
 import * as fileModel from '../models/file';
 import * as fileStore from './fileStore';
 import * as ownerTenantModel from '../models/ownerTenant';
@@ -29,7 +30,8 @@ export const getAgreement = async (
 ): Promise<Record<string, any>> => {
   const agreement = await byTenant.agreement(tenantId, agreementId);
   const detail = await agreementService.detailFor(agreement, baseUrl);
-  const next = rentAccount(agreement, [], today()).nextDue;
+  const rentPaid = await paymentModel.findRentPaidByPeriod([agreement.agreement_id]);
+  const next = rentAccount(agreement, rentPaid, today()).nextDue;
   return {
     ...detail,
     created_by_name: null,

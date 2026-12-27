@@ -86,6 +86,11 @@ function buildValidationRules(schema, aliases = {}) {
 
       case 'date':
         rule = rule.isDate().withMessage(`${field} must be a valid date`);
+        // isDate() also takes slashes, trailing parts and one-element arrays.
+        if (def.isoOnly)
+          rule = rule.bail()
+            .custom((v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v))
+            .withMessage(`${field} must be a date in YYYY-MM-DD format`);
         if (def.before === 'today')
           rule = rule.isBefore().withMessage(`${field} must be before today`);
         break;
@@ -95,6 +100,12 @@ function buildValidationRules(schema, aliases = {}) {
         if (def.maxLen)
           rule = rule.isLength({ max: def.maxLen })
             .withMessage(`${field} must be at most ${def.maxLen} digits`);
+        if (def.gt !== undefined)
+          rule = rule.custom((v) => Number(v) > def.gt)
+            .withMessage(`${field} must be greater than ${def.gt}`);
+        if (def.maxDecimals !== undefined)
+          rule = rule.custom((v) => (String(v).split('.')[1] ?? '').length <= def.maxDecimals)
+            .withMessage(`${field} must have at most ${def.maxDecimals} decimal places`);
         break;
 
       case 'boolean':

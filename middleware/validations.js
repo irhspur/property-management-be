@@ -1,6 +1,6 @@
 const { body, query } = require("express-validator");
 const pool = require("../config/database");
-const { UserDetailsSchema, AddressSchema, PropertySchema, AgreementSchema, PaymentSchema } = require("../schemas");
+const { UserDetailsSchema, AddressSchema, PropertySchema, AgreementSchema, PaymentSchema, BulkPaymentSchema } = require("../schemas");
 const { buildValidationRules } = require("../schemas/buildValidation");
 
 // createUser uses birth_country_id in the request body; the DB column is country_id
@@ -114,6 +114,7 @@ exports.propertyValidationRules = [
 ];
 exports.agreementValidationRules = buildValidationRules(AgreementSchema);
 exports.paymentValidationRules = buildValidationRules(PaymentSchema);
+exports.bulkPaymentValidationRules = buildValidationRules(BulkPaymentSchema);
 
 // GET /property-owner/tenants (My Tenants spec). All optional; limit turns on paging.
 exports.agreementListQueryRules = [

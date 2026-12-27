@@ -843,7 +843,7 @@ A Payment records money a Property Owner has **already received** from a Tenant 
 
 Every Payment has exactly one **Purpose** (`payment_purpose_id`, see [Payment Purposes](#lookup-tables)) and one **Method** (`payment_method_id`, see [Payment Methods](#lookup-tables)). Money covering two purposes is always two Payments — there are no line items within one.
 
-**The two dates, and why there are two:** `paid_on` is when the money changed hands. `covers_period_start` is which rent period it settles — required only when `payment_purpose_id` is **Rent** (seeded id `1`), and forbidden for every other purpose. Rent is routinely paid early or late, so these differ often. `covers_period_start` must land exactly on the Agreement's period grid (`start_date` + N × `payment_period`, N ≥ 0) and within the Agreement's term — the API rejects anything off-grid with `400`, on purpose, so a typo doesn't silently create an unpaid period nothing ever resolves. Advance and security-deposit Payments are lump sums against the Agreement, not tied to a period — they have no `covers_period_start` and are not drawn down against future rent by this API.
+**The two dates, and why there are two:** `paid_on` is when the money changed hands. `covers_period_start` is which rent period it settles — required only when `payment_purpose_id` is **Rent** (seeded id `1`), and forbidden for every other purpose. Rent is routinely paid early or late, so these differ often. `covers_period_start` must land exactly on the Agreement's period grid (`start_date` + N × `payment_period`, N ≥ 0) and within the Agreement's term — the API rejects anything off-grid with `400`, on purpose, so a typo doesn't silently create an unpaid period nothing ever resolves. Advance and security-deposit Payments are recorded against the Agreement as a whole, not tied to a period — they have no `covers_period_start` and are not drawn down against future rent by this API.
 
 **Ledger vs. Statement — read this before building either screen.** They filter/sort on **different dates** and will legitimately disagree whenever rent is paid late:
 - The **Ledger** (`GET /property-owner/payments`) is a cash-flow view across every Agreement the owner has, filtered and sorted on `paid_on` — "what came in, and when."
@@ -868,6 +868,55 @@ Record a Payment against this Agreement.
 **Response:** `{ status, message, data: payment }`, same field shape as [GET .../payments](#get-property-ownertenanttenantidagreementagreementidpayments) below (a single object, not a list).
 
 **Fails if:** the agreement isn't found or doesn't belong to this owner/tenant (`404`), `amount <= 0` (`400`), `covers_period_start` is missing/present when it shouldn't be (`400`), or `covers_period_start` isn't a valid period boundary for this Agreement (`400`).
+
+---
+
+### POST /property-owner/tenant/:tenantId/agreement/:agreementId/payments/bulk
+Record one lump sum that covers several rent periods. The API splits it into one rent Payment per period and saves them all together or not at all.
+
+**Body:**
+```json
+{
+  "amount": "number, > 0, at most 2 decimal places (max 15 digits) — the whole sum received",
+  "paid_on": "date (YYYY-MM-DD), must not be in the future",
+  "payment_method_id": "integer (FK -> payment_method)",
+  "covers_period_start": "date (YYYY-MM-DD) — the first rent period to cover; must fall exactly on the Agreement's period grid",
+  "remarks": "string (optional, max 255) — saved unchanged on every Payment created; if blank, see Generated remark below"
+}
+```
+There is no `payment_purpose_id`: every Payment created is Rent.
+
+**How the money is split:** starting at `covers_period_start`, each period gets the smaller of the money left and what it still owes at its Rent In Force. A partly paid period is topped up, later periods already paid are skipped, and the last period funded may be left partly paid. The Payments add up to exactly `amount`. For example, 60,000 at 25,000 a month gives 25,000, 25,000 and 10,000. One request can cover overdue and future periods together.
+
+**The last period that can receive money:**
+
+| Agreement | Last period |
+|---|---|
+| Active, within its term | the last one starting within the term (`end_date`, or `start_date` plus the declared duration) |
+| Active, no `end_date`, past its declared duration | the last one that has fallen due |
+| Ended | the last one that has fallen due, never past `end_date` |
+
+**Response:** `{ status, message, data: [payment, ...] }`: the created Payments ordered by `covers_period_start`, each the same shape as the single-payment POST response. From then on they are ordinary, separate Payments: edit or delete each on its own.
+
+**Generated remark:** when `remarks` is blank and more than one Payment is created, each gets the same generated remark saying which periods were paid together. If only one is created, `remarks` stays `null`.
+
+| When | Example |
+|---|---|
+| Monthly Agreement, every period starting within 3 days of the first of a BS month | `Paid together for Bhadra 2083 and Asoj 2083` |
+| Three or more such months in a row | `Paid together for Bhadra 2083 to Kartik 2083` |
+| An already paid period was skipped in between | `Paid together for Bhadra 2083 to Kartik 2083, Poush 2083 and Magh 2083` |
+| Any other Agreement or start day: BS dates, first day to last | `Paid together for 1 Bhadra 2083 to 4 Falgun 2083` |
+| Any of those dates is past the seeded BS calendar: Gregorian dates | `Paid together for 2034-01-25 to 2034-04-24` |
+| It would be longer than 255 characters | `Paid together for 24 periods from Magh 2078 to Mangsir 2082` |
+
+It is text for people to read, and a snapshot: editing or deleting one of the Payments doesn't change the others' remarks. Don't parse it, and don't use it to rebuild the group; the wording may change.
+
+**Receipts:** upload the Payment Receipt to the **first** Payment in `data`, as a second request to [`POST .../payment/:paymentId/receipts`](#payment-receipts).
+
+**Fails if** (nothing is saved): the agreement isn't found or doesn't belong to this owner/tenant (`404`); a field is missing or invalid, including an `amount` of zero or less or with more than 2 decimal places (`400`, the validation envelope); or, as `400` with a `message`:
+- `covers_period_start` isn't a period boundary for this Agreement, or is after the last period that can receive money
+- the period starting on `covers_period_start` is already fully paid. This also stops a double-click or retry from paying the following periods, **except** when the first request left its starting period only partly paid, so still disable the button while submitting
+- `amount` is more than the periods from `covers_period_start` on still owe; the message states the most that can be recorded
 
 ---
 
@@ -1007,7 +1056,7 @@ offset        integer, optional, default 0 — ignored if all=true
 all           "true", optional — return every matching row (hard-capped at 5000), no pagination envelope
 ```
 
-**Order:** always `paid_on` descending, ties broken by `created_at` descending, so `?limit=5` is "the 5 most recently received payments". This is guaranteed; there is no `sort` parameter.
+**Order:** always `paid_on` descending, ties broken by `created_at` and then `payment_reference`, both descending, so `?limit=5` is "the 5 most recently received payments". This is guaranteed; there is no `sort` parameter.
 
 **Response (paginated, default):** `{ status: "AK", data: [payment...], total, limit, offset }` — `total` is the full matching count, not just this page's length.
 
@@ -1125,9 +1174,9 @@ The single-agreement payload of [`GET /property-owner/tenant/:tenantId/agreement
 "next_due_rent": 49500
 ```
 
-- The first rent period that starts **after** today (Kathmandu) and within the term. A period falls due on its first day, so on a period's first day the next one is shown.
-- Before `start_date`: the first period. Ended, or no period left in the term (the term ends at `end_date`, or without one at `start_date + agreement_duration_in_years`): all three `null`.
-- `next_due_rent` is a number: that period's Rent In Force, as the Statement prices it. It isn't reduced by rent paid ahead.
+- The first rent period that starts **after** today (Kathmandu), within the term, that isn't fully paid. Periods paid ahead are skipped; a partly paid one still counts. Only rent Payments settle a period: an advance, for example, has no effect. A period falls due on its first day, so on a period's first day a later one is shown. Overdue periods are never shown here; they are Arrears.
+- Before `start_date`: the first period not fully paid. Ended, or no period left in the term that isn't fully paid (the term ends at `end_date`, or without one at `start_date + agreement_duration_in_years`): all three `null`.
+- `next_due_rent` is a number: that period's Rent In Force, as the Statement prices it. It is the full rent even when the period is partly paid.
 - `next_due_date_bs` is `null` past the seeded calendar.
 
 **Fails if:** the agreement isn't the caller's, doesn't exist, or the ID isn't a UUID (`404`).
